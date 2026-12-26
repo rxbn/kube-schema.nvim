@@ -19,11 +19,13 @@ jobs:
 
       - name: Generate
         run: |
+          tools=$(mktemp -d)
           # renovate depName=mikefarah/yq
-          wget -O /tmp/yq https://github.com/mikefarah/yq/releases/download/v4.45.4/yq_linux_amd64
-          chmod +x /tmp/yq
-          export PATH=$PATH:/tmp
-          bash ./hack/generate_crd_resources.sh > ./lua/kube-schema/crd_resources.lua
+          curl -fsSL --retry 3 -o "$tools/yq" https://github.com/mikefarah/yq/releases/download/v4.45.4/yq_linux_amd64
+          chmod +x "$tools/yq"
+          output=./lua/kube-schema/crd_resources.lua
+          PATH="$tools:$PATH" bash ./hack/generate_crd_resources.sh > "$output.tmp"
+          mv "$output.tmp" "$output"
 
       - name: Create pull request
         uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
