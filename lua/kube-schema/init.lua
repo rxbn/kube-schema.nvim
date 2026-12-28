@@ -333,6 +333,15 @@ M.generate_k8s_combined_schema = function(bufnr, api_versions, kinds)
 	local k8s_combined_schema_path = vim.fs.joinpath(cache_dir, "k8s_combined_schema" .. file_suffix .. ".json")
 
 	k8s_combined_schema_template.oneOf = {}
+	local seen_refs = {}
+
+	-- oneOf requires exactly one matching schema, even for repeated resources.
+	local function add_schema_ref(ref)
+		if not seen_refs[ref] then
+			seen_refs[ref] = true
+			table.insert(k8s_combined_schema_template.oneOf, { ["$ref"] = ref })
+		end
+	end
 
 	for i, api_version in ipairs(api_versions) do
 		local kind = kinds[i]
@@ -344,26 +353,20 @@ M.generate_k8s_combined_schema = function(bufnr, api_versions, kinds)
 			local has_openshift_schema = M.config.openshift and vim.tbl_contains(openshift_resources, resource_id)
 
 			if has_openshift_schema then
-				table.insert(k8s_combined_schema_template.oneOf, {
-					["$ref"] = build_openshift_schema_url(api_version, kind),
-				})
+				add_schema_ref(build_openshift_schema_url(api_version, kind))
 			elseif is_builtin then
-				table.insert(k8s_combined_schema_template.oneOf, {
-					["$ref"] = K8S_SCHEMA_BASE_URL .. "/" .. kind .. ".json",
-				})
+				add_schema_ref(K8S_SCHEMA_BASE_URL .. "/" .. kind .. ".json")
 			elseif is_crd then
 				local _, api_version_suffix = api_version:match("^([^/]+)/([^/]+)$")
 				if api_version_suffix then
-					table.insert(k8s_combined_schema_template.oneOf, {
-						["$ref"] = CRD_SCHEMA_BASE_URL
-							.. "/"
-							.. api_group
-							.. "/"
-							.. kind
-							.. "_"
-							.. api_version_suffix
-							.. ".json",
-					})
+					add_schema_ref(CRD_SCHEMA_BASE_URL
+						.. "/"
+						.. api_group
+						.. "/"
+						.. kind
+						.. "_"
+						.. api_version_suffix
+						.. ".json")
 				end
 			end
 		end

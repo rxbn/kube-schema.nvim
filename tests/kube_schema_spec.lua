@@ -109,6 +109,77 @@ describe("kube-schema.nvim", function()
 		eq({ "deployment" }, kinds)
 	end)
 
+	it("keeps one schema per reference for repeated Kubernetes documents", function()
+		local buf = new_buffer("multi.yaml", {
+			"apiVersion: v1",
+			"kind: ConfigMap",
+			"metadata:",
+			"  name: first",
+			"---",
+			"apiVersion: apps/v1",
+			"kind: Deployment",
+			"---",
+			"apiVersion: v1",
+			"kind: ConfigMap",
+			"metadata:",
+			"  name: second",
+		})
+
+		local apis, kinds = kube_schema.extract_k8s_api_and_kind(buf)
+		local client = make_client()
+		kube_schema.config.notifications = false
+		assert.is_true(kube_schema.update_k8s_yaml_schema(buf, client, apis, kinds))
+
+		local schema_path = next(client.notify_calls[1].payload.settings.yaml.schemas)
+		local schema_doc = read_schema_doc(schema_path)
+		eq({
+			{ ["$ref"] = "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/refs/heads/master/master-standalone-strict/configmap.json" },
+			{ ["$ref"] = "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/refs/heads/master/master-standalone-strict/deployment.json" },
+		}, schema_doc.oneOf)
+	end)
+
+	it("deduplicates different API identifiers that resolve to the same schema URL", function()
+		local buf = new_buffer("autoscalers.yaml", {
+			"apiVersion: autoscaling/v1",
+			"kind: HorizontalPodAutoscaler",
+			"---",
+			"apiVersion: autoscaling/v2",
+			"kind: HorizontalPodAutoscaler",
+		})
+
+		local apis, kinds = kube_schema.extract_k8s_api_and_kind(buf)
+		local schema_path = kube_schema.generate_k8s_combined_schema(buf, apis, kinds)
+		local schema_doc = read_schema_doc(schema_path)
+		eq({
+			{ ["$ref"] = "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/refs/heads/master/master-standalone-strict/horizontalpodautoscaler.json" },
+		}, schema_doc.oneOf)
+	end)
+
+	it("deduplicates CRD and OpenShift schema references in document order", function()
+		local buf = new_buffer("mixed.yaml", {
+			"apiVersion: elbv2.k8s.aws/v1beta1",
+			"kind: TargetGroupBinding",
+			"---",
+			"apiVersion: route.openshift.io/v1",
+			"kind: Route",
+			"---",
+			"apiVersion: elbv2.k8s.aws/v1beta1",
+			"kind: TargetGroupBinding",
+			"---",
+			"apiVersion: route.openshift.io/v1",
+			"kind: Route",
+		})
+
+		kube_schema.config.openshift = true
+		local apis, kinds = kube_schema.extract_k8s_api_and_kind(buf)
+		local schema_path = kube_schema.generate_k8s_combined_schema(buf, apis, kinds)
+		local schema_doc = read_schema_doc(schema_path)
+		eq({
+			{ ["$ref"] = "https://raw.githubusercontent.com/datreeio/CRDs-catalog/refs/heads/main/elbv2.k8s.aws/targetgroupbinding_v1beta1.json" },
+			{ ["$ref"] = "https://raw.githubusercontent.com/melmorabity/openshift-json-schemas/main/v4.20-standalone-strict/route-route-v1.json" },
+		}, schema_doc.oneOf)
+	end)
+
 	it("updates schemas once per fingerprint and falls back to vim.notify", function()
 		local buf = new_buffer("deployment.yaml", {
 			"apiVersion: apps/v1",
